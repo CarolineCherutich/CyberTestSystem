@@ -1,0 +1,3 @@
+2025-12-12 02:35:28,796 ERROR: Failed login attempt for email: carolinejecherutich@gmail.com [in C:\Users\user\Documents\Secure Web Development\CyberTestSystem\app.py:43]
+2025-12-12 02:38:49,253 INFO: Success login for email: admin@company.com [in C:\Users\user\Documents\Secure Web Development\CyberTestSystem\app.py:47]
+2025-12-12 02:40:06,838 INFO: Success login for email: user@company.com [in C:\Users\user\Documents\Secure Web Development\CyberTestSystem\app.py:47]
