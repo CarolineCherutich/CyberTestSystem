@@ -1,141 +1,118 @@
-
-from flask import *
+from flask import Flask, render_template, request, redirect, session, url_for
 import pymysql
-
-
-# create a Flask app
-app = Flask(__name__)
-# sessions - used in identify a user after login
-# This session is very secure
-# you secure by setting a unique key that no one else knows
-# above key is used to encrypt use session
-app.secret_key = '1_@Ma8vU!_qRb_*A'
-
-# Configure logging
+import bcrypt
+import bleach
 import logging
 from logging.handlers import RotatingFileHandler
-handler = RotatingFileHandler('error.log', maxBytes=10000, backupCount=1)
-handler.setLevel(logging.DEBUG)
-formatter = logging.Formatter(
-    '%(asctime)s %(levelname)s: %(message)s [in %(pathname)s:%(lineno)d]')
-handler.setFormatter(formatter)
+
+app = Flask(__name__)
+app.secret_key = "change_this_in_production"
+
+app = Flask(__name__)
+@app.after_request
+def add_no_cache_headers(response):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
+app.secret_key = "change_this_in_production"
+
+# ---------------- LOGGING ----------------
+handler = RotatingFileHandler("error.log", maxBytes=10000, backupCount=1)
+handler.setLevel(logging.INFO)
 app.logger.addHandler(handler)
-app.logger.setLevel(logging.DEBUG) 
 
+# ---------------- DATABASE ----------------
+def get_db_connection():
+    return pymysql.connect(
+        host="localhost",
+        user="root",
+        password="",
+        database="cybertestsystem"
+    )
 
-
-
-@app.route('/signin',  methods= ['POST','GET'])
+# ---------------- ROUTES ----------------
+@app.route("/signin", methods=["GET", "POST"])
 def signin():
-    if request.method =='POST':
-        email = request.form['email']
-        password = request.form['password']
+    if request.method == "POST":
+        email = request.form["email"]
+        password = request.form["password"]
 
-        connection = pymysql.connect(host='localhost', user='root', password='',
-                                     database='cybertestsystem')
+        db = get_db_connection()
+        cursor = db.cursor()
+        cursor.execute("SELECT * FROM users WHERE email=%s", (email,))
+        user = cursor.fetchone()
+        db.close()
 
-        cursor = connection.cursor()
-
-        cursor.execute('select * from users where email = %s and password = %s',
-                       (email, password))
-        # check if above query found a match or not
-        if cursor.rowcount == 0:
-            app.logger.error(f'Failed login attempt for email: {email}')
-            return render_template('signin.html', error = 'Wrong Credentials')
-
+        if user and bcrypt.checkpw(password.encode(), user[2].encode()):
+            session.clear()
+            session["user_id"] = user[0]
+            session["userrole"] = user[3]
+            app.logger.info(f"Successful login for {email}")
+            return redirect("/")
         else:
-            app.logger.info(f'Success login for email: {email}')
-            user = cursor.fetchone()
-            # Retrieve the user Role
-            role = user[3] # role is at position 3 in our table
-            # Store the Role and Email in session
-            session['userrole'] = role
-            
-            return redirect('/')
+            app.logger.error(f"Failed login attempt for {email}")
+            return render_template("signin.html", message="Invalid credentials")
 
-    else:
-        return render_template('signin.html')
-    
+    return render_template("signin.html")
 
 
-@app.route('/')
+@app.route("/")
 def home():
-    # Here we check if userole is in session.
-    # It will only be inside the session if user is logged in
-    if 'userrole' in session:
-
-        return render_template("home.html")
-    
-    else:
-        return redirect('/signin')
+    if "userrole" not in session:
+        return redirect("/signin")
+    return render_template("home.html")
 
 
-# At this point , we need to Know who can add or view messages is it admin or user or both
-# Lets make it only users can add a message
-@app.route("/add", methods = ['POST', 'GET'])
+@app.route("/add", methods=["GET", "POST"])
 def add():
-    # Is anyone logged in?
-    if 'userrole' in session:
-        # We retrieve the user who is logged in and the role
-        role = session['userrole']
-        # If its user, we access Add Page
-        if role == "user":
-            if request.method =='POST':
-                message_title = bleach.clean(request.form['message_title'])
-                message_body = bleach.clean(request.form['message_body'])
+    if "userrole" not in session or session["userrole"] != "user":
+        return redirect("/signin")
 
-                
+    if request.method == "POST":
+        title = request.form.get("message_title")
+        body = request.form.get("message_body")
 
-                # we now save our message_title, message_body to database
-                connection = pymysql.connect(host='localhost', user='root', password='',
-                                            database='cybertestsystem')
+        # Input validation
+        if not title or not body:
+            return render_template("add.html", success="All fields are required")
 
-                cursor = connection.cursor()
-                # create an insert query to insert data to shop_users
-                cursor.execute('insert into messages(message_title,message_body)values(%s,%s)',
-                            (message_title, message_body))
-                connection.commit() # write the record to the table
-                return render_template('add.html', success='Thank you for Registering.')
-            else:
-                 return render_template('add.html') 
-        else:
-            return render_template("signin.html", message  = "Access Denied, Login in as a User.")
-    else:
-        return redirect('/signin')
+        # Sanitisation
+        title = bleach.clean(title)
+        body = bleach.clean(body)
 
+        db = get_db_connection()
+        cursor = db.cursor()
+        cursor.execute(
+            "INSERT INTO messages (message_title, message_body) VALUES (%s, %s)",
+            (title, body)
+        )
+        db.commit()
+        db.close()
+
+        return render_template("add.html", success="Message added successfully")
+
+    return render_template("add.html")
 
 
 @app.route("/view")
 def view():
-    # Is anyone logged in?
-    if 'userrole' in session:
-        # We retrieve the user who is logged in and the role
-        role = session['userrole']
-        # If its admin, we access View Page
-        if role == "admin":
-            connection = pymysql.connect(host='localhost', user='root', password='',
-                                     database='cybertestsystem')
-            # Step 2: Create a cursor to execute SQL
-            cursor = connection.cursor()
-            cursor.execute('SELECT * FROM messages')
+    if "userrole" not in session or session["userrole"] != "admin":
+        return redirect("/signin")
 
-            # Step 3:  Get the rows from cursor
-            messages = cursor.fetchall()
-            return render_template("view.html", messages= messages)
-        else:
-            return render_template("signin.html", message  = "Access Denied, Login in as a Admin.")
-        
-    else:
-        return redirect('/signin')
+    db = get_db_connection()
+    cursor = db.cursor()
+    cursor.execute("SELECT * FROM messages")
+    messages = cursor.fetchall()
+    db.close()
 
+    return render_template("view.html", messages=messages)
 
-# Logout
 @app.route("/signout")
 def signout():
     session.clear()
-    return redirect('/')
+    return redirect("/signin")
 
 
-
-
-app.run(debug=True)
+if __name__ == "__main__":
+    app.run(debug=False)
